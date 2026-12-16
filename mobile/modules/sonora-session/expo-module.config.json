@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": { "modules": ["SonoraSessionModule"] },
+  "android": { "modules": ["org.sonora.session.SonoraSessionModule"] }
+}

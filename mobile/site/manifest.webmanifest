@@ -1,0 +1,10 @@
+{
+  "name": "Somio",
+  "short_name": "Somio",
+  "lang": "pt-BR",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#101014",
+  "theme_color": "#101014"
+}

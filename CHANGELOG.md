@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Add Somio Mobile with a responsive website, artist pages, local playlist management and imports from Spotify and YouTube Music.
+- Export the Somio site for Vercel and cache its app shell for offline use; hosted site deployments update the WebView without another APK release after the initial remote-site build.
+
+### Changed
+
+- Keep favorite and most-played supported tracks available for offline playback in Somio Mobile.
+
 ## [0.54.0] - 2026-12-15
 
 ### Added
