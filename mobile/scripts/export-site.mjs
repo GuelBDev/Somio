@@ -1,18 +1,12 @@
 import { createHash } from 'node:crypto';
-import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const require = createRequire(import.meta.url);
-const typescript = require('typescript');
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const source = await readFile(path.join(projectRoot, 'src/web/site.ts'), 'utf8');
-const compiled = typescript.transpileModule(source, {
-  compilerOptions: { module: typescript.ModuleKind.CommonJS, target: typescript.ScriptTarget.ES2022 },
-}).outputText;
-const siteModule = { exports: {} };
-new Function('exports', 'module', compiled)(siteModule.exports, siteModule);
+const siteSource = source.match(/^\/\*\*[\s\S]*?\*\/\r?\nexport const siteHtml = String\.raw`([\s\S]*)`;\s*$/);
+if (!siteSource || source.includes('${')) throw new Error('Could not read the standalone Somio website source.');
 
 const serviceWorkerBootstrap = `<script>
 (() => {
@@ -34,7 +28,7 @@ const serviceWorkerBootstrap = `<script>
 })();
 </script>`;
 
-let html = siteModule.exports.siteHtml;
+let html = siteSource[1];
 if (typeof html !== 'string' || !html.startsWith('<!doctype html>')) {
   throw new Error('Could not read the Somio website source.');
 }

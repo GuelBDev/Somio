@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "npm install --omit=dev",
+  "installCommand": "node -e \"console.log('Static site build needs no npm packages')\"",
   "buildCommand": "npm run build:site",
   "outputDirectory": "site-dist",
   "headers": [
