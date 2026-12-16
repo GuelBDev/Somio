@@ -44,3 +44,6 @@ yarn-error.*
 /native/target/
 /modules/sonora-session/android/src/main/jniLibs/
 /modules/sonora-session/ios/SonoraCore.xcframework*
+
+test-results/
+playwright-report/

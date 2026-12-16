@@ -1,8 +1,8 @@
 # Somio mobile status
 
-Updated 2026-12-16. The mobile interface source is Somio Mobile 0.5.0. It can be exported as a
-static website for Vercel and loaded in the app's WebView, with the existing Rust engine behind a
-message bridge. A new APK has not been packaged or validated on a physical phone.
+Updated 2026-12-16. The mobile interface source is Somio Mobile 0.5.0. It exports as a static
+website for Vercel and can load inside the Android WebView, with the existing Rust engine behind a
+message bridge. The 0.5.0 APK package signature was verified, but no phone install was observed.
 
 ## Somio 0.5.0 WebView conversion
 
@@ -23,12 +23,23 @@ message bridge. A new APK has not been packaged or validated on a physical phone
   tracks are not supported by the current mobile offline downloader.
 - Artist catalogue profiles are supported; this project has no social user profiles, account
   server, or cross-device playlist synchronization.
-- `npm run build:site`, `npx expo lint`, and `npx tsc --noEmit` pass. APK packaging was attempted in an isolated copy but
-  did not complete: Windows first rejected a CMake path longer than 260 characters, and a retry
-  then stopped on an inconsistent Kotlin/Gradle cache lock. No new APK was produced.
+- `npm test`, `npm run test:e2e`, `npm run build:site`, `npx expo lint`, and `npx tsc --noEmit` pass.
+  Somio Mobile 0.5.0 APK packaging and signature verification completed in the original checkout,
+  but it was built before a production Vercel URL existed, so it still opens the bundled website.
 - Provider login, offline playback, link imports, and WebView recovery still need installed-device
   validation.
 
+## Somio website and playlist corrections (2026-12-16)
+
+- The Somio mark uses the page background instead of a lighter button tile.
+- Local playlist cards use the first available safe HTTPS or embedded image from their tracks. Broken image URLs fall back to styled artwork.
+- Favorites appear as a built-in "Músicas favoritas" playlist; opening it lists the same tracks and uses the first available cover.
+- Creating a playlist validates its name, shows an artwork preview and opens the playlist after saving.
+- WebView DOM storage is enabled so the hosted site can persist web state.
+- Added six tests for playlist parsing, safe covers, favorite identity, and playlist titles, plus a Playwright browser flow for the library, image loading, image fallback, and playlist creation. npm test, npm run test:e2e, npx tsc --noEmit, npx expo lint, and npm run build:site passed in this checkout.
+- Screenshots from the browser flow are saved under dist/test-screenshots/ and are excluded from Git.
+- Google OAuth and a Somio user account backend are not configured in this repository yet. The Google Cloud client must be a Web application; a configured Supabase Auth project and its public site values are required before sign-in can work.
+- Provider login, offline playback, link imports, and WebView recovery still need installed-device validation.
 ## Previous Sonora mobile implementation notes
 
 The sections below record the earlier 0.4.5 native-interface port and its validation history.

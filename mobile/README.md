@@ -33,9 +33,10 @@ integration; no Spotify Web API or Spotify secret is added. The playlist must be
 connected account or public. Artist pages open within the website and use the existing catalogue
 provider.
 
-There is no Somio account server, shared social profile system, or cross-device playlist sync in this
-project. Artist pages are provider catalogue profiles; local playlists and history belong to the
-device.
+There is no Somio user account server, Google sign-in, shared social profile system, or cross-device
+playlist sync configured in this project yet. The Google Cloud client alone is not enough: the
+Somio login flow and an Auth backend must be configured before accounts can sign in. Artist pages
+are provider catalogue profiles; local playlists and history belong to the device.
 
 ## Android build
 
@@ -46,6 +47,8 @@ Install the dependencies with `npm ci`, build the native Rust library as describ
 npx expo run:android
 npx expo lint
 npx tsc --noEmit
+npm test
+npm run test:e2e
 ```
 
 Set `EXPO_PUBLIC_SOMIO_SITE_URL` to the Vercel production URL when building the APK that switches

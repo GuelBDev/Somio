@@ -14,6 +14,7 @@ import { YouTubeProvider } from '../music/providers/youtube';
 import { saveSubsonic } from '../music/session';
 import { nativeProviders, uniqueCollections, uniqueTracks, type Collection, type Feed, type NativeProviderId, type ProviderId, type Track } from '../music/types';
 import { useAppStore } from '../store';
+import { FAVORITES_PLAYLIST_ID, favoritesPlaylist, normalizePlaylistName, parsePlaylistLink } from './collection-model';
 import { siteHtml } from './site';
 
 const bundledBaseUrl = 'https://somio.local/';
@@ -76,7 +77,7 @@ export function SomioWebView() {
     ]);
     return {
       accounts: store.accounts, liked: ids, favorites, recent, popular,
-      library: { tracks: library, collections: [] }, playlists,
+      library: { tracks: library, collections: [] }, playlists: [favoritesPlaylist(favorites), ...playlists],
       hasYouTube: store.hasYouTube, hasSubsonic: store.hasSubsonic, player: playback.snapshot(),
     };
   }, [store.accounts, store.hasYouTube, store.hasSubsonic]);
@@ -113,6 +114,11 @@ export function SomioWebView() {
   }, [fetchFeed, snapshot]);
 
   const collectionData = useCallback(async (item: Collection) => {
+    if (item.id === FAVORITES_PLAYLIST_ID && item.kind === 'playlist') {
+      const tracks = await db.savedTracks('favorites');
+      await store.syncTracks(tracks);
+      return { item, detail: null, tracks: await includeDownloads(uniqueTracks(tracks)) };
+    }
     const service = await provider(item.provider);
     if (item.kind === 'artist' && service instanceof NativeProvider) {
       const detail = await service.artist(item.remoteId || '');
@@ -132,31 +138,12 @@ export function SomioWebView() {
   }, [includeDownloads, store]);
 
   const importCollection = useCallback(async (input: string) => {
-    const value = input.trim();
-    let providerId: 'spotify' | 'youtube';
-    let remoteId: string;
-    if (/^spotify:playlist:[a-zA-Z0-9]+$/.test(value)) {
-      providerId = 'spotify';
-      remoteId = value.split(':').pop()!;
-    } else {
-      let url: URL;
-      try { url = new URL(value); } catch { throw new Error('url-invalid'); }
-      if (url.protocol !== 'https:' || url.username || url.password) throw new Error('url-invalid');
-      const host = url.hostname.toLowerCase();
-      const playlistId = url.searchParams.get('list');
-      if ((host === 'open.spotify.com' || host === 'spotify.com' || host.endsWith('.spotify.com')) && /^\/playlist\/[a-zA-Z0-9]+/.test(url.pathname)) {
-        providerId = 'spotify';
-        remoteId = url.pathname.match(/^\/playlist\/([a-zA-Z0-9]+)/)![1];
-      } else if ((host === 'music.youtube.com' || host === 'youtube.com' || host === 'www.youtube.com') && playlistId && /^[a-zA-Z0-9_-]{8,160}$/.test(playlistId)) {
-        providerId = 'youtube';
-        remoteId = playlistId.startsWith('VL') ? playlistId : `VL${playlistId}`;
-      } else throw new Error('url-invalid');
-    }
+    const imported = parsePlaylistLink(input);
     const item: Collection = {
-      id: `${providerId}:playlist:${remoteId}`, remoteId, provider: providerId, kind: 'playlist',
-      title: providerId === 'spotify' ? 'Playlist do Spotify' : 'Playlist do YouTube Music',
+      id: `${imported.provider}:playlist:${imported.remoteId}`, remoteId: imported.remoteId,
+      provider: imported.provider, kind: 'playlist', title: imported.title,
     };
-    const tracks = uniqueTracks(await (await provider(providerId)).collection(item));
+    const tracks = uniqueTracks(await (await provider(imported.provider)).collection(item));
     if (!tracks.length) throw new Error('provider-unavailable');
     const id = await db.createPlaylist(item.title);
     await db.addToPlaylist(id, tracks);
@@ -227,8 +214,7 @@ export function SomioWebView() {
         return null;
       }
       case 'create-playlist': {
-        const name = String(data.name || '').trim();
-        if (!name) throw new Error('url-invalid');
+        const name = normalizePlaylistName(String(data.name || ''));
         const id = await db.createPlaylist(name);
         store.refresh();
         return { id };
@@ -237,6 +223,10 @@ export function SomioWebView() {
         const list = data.playlist as Collection | undefined;
         const track = data.track as Track | undefined;
         if (!list || !track || list.provider !== 'local' || list.kind !== 'playlist') throw new Error('url-invalid');
+        if (list.id === FAVORITES_PLAYLIST_ID) {
+          if (!(await db.favoriteIds()).includes(track.id)) await store.toggleLike(track);
+          return null;
+        }
         await db.addToPlaylist(list.id, [track]);
         store.refresh();
         return null;
@@ -245,6 +235,10 @@ export function SomioWebView() {
         const item = data.item as Collection | undefined;
         const track = data.track as Track | undefined;
         if (!item || item.provider !== 'local' || item.kind !== 'playlist' || !track) throw new Error('url-invalid');
+        if (item.id === FAVORITES_PLAYLIST_ID) {
+          if ((await db.favoriteIds()).includes(track.id)) await store.toggleLike(track);
+          return null;
+        }
         await db.removeFromPlaylist(item.id, track.id);
         store.refresh();
         return null;
@@ -252,15 +246,15 @@ export function SomioWebView() {
       case 'import-playlist': return importCollection(String(data.url || ''));
       case 'rename-playlist': {
         const item = data.item as Collection | undefined;
-        const name = String(data.name || '').trim();
-        if (!item || item.provider !== 'local' || item.kind !== 'playlist' || !name) throw new Error('url-invalid');
+        const name = normalizePlaylistName(String(data.name || ''));
+        if (!item || item.id === FAVORITES_PLAYLIST_ID || item.provider !== 'local' || item.kind !== 'playlist') throw new Error('url-invalid');
         await db.renamePlaylist(item.id, name);
         store.refresh();
         return null;
       }
       case 'delete-playlist': {
         const item = data.item as Collection | undefined;
-        if (!item || item.provider !== 'local' || item.kind !== 'playlist') throw new Error('url-invalid');
+        if (!item || item.id === FAVORITES_PLAYLIST_ID || item.provider !== 'local' || item.kind !== 'playlist') throw new Error('url-invalid');
         await db.deletePlaylist(item.id);
         store.refresh();
         return null;
@@ -378,7 +372,7 @@ export function SomioWebView() {
       onContentProcessDidTerminate={Platform.OS === 'ios' ? recoverWebView : undefined}
       javaScriptEnabled
       javaScriptCanOpenWindowsAutomatically={false}
-      domStorageEnabled={false}
+      domStorageEnabled
       cacheEnabled
       cacheMode={Platform.OS === 'android' ? 'LOAD_DEFAULT' : undefined}
       saveFormDataDisabled={Platform.OS === 'android'}

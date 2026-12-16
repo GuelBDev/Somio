@@ -73,8 +73,8 @@ export async function trackById(id: string): Promise<Track | null> {
   return row ? JSON.parse(row.data) as Track : null;
 }
 export async function localPlaylists(): Promise<Collection[]> {
-  const rows = await (await database()).getAllAsync<{ id: string; name: string; count: number }>('SELECT p.id,p.name,COUNT(pt.track_id) AS count FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at DESC');
-  return rows.map(row => ({ id: row.id, provider: 'local', kind: 'playlist', title: row.name, count: row.count }));
+  const rows = await (await database()).getAllAsync<{ id: string; name: string; count: number; cover: string | null }>(`SELECT p.id,p.name,COUNT(pt.track_id) AS count,(SELECT json_extract(t.data,'$.cover') FROM playlist_tracks cover_tracks JOIN tracks t ON t.id=cover_tracks.track_id WHERE cover_tracks.playlist_id=p.id AND (json_extract(t.data,'$.cover') LIKE 'https://%' OR json_extract(t.data,'$.cover') LIKE 'data:image/%;base64,%') ORDER BY cover_tracks.position LIMIT 1) AS cover FROM playlists p LEFT JOIN playlist_tracks pt ON pt.playlist_id=p.id GROUP BY p.id ORDER BY p.created_at DESC`);
+  return rows.map(row => ({ id: row.id, provider: 'local', kind: 'playlist', title: row.name, count: row.count, cover: row.cover || undefined }));
 }
 export async function createPlaylist(name: string): Promise<string> {
   const id = `playlist:${Date.now()}:${Math.random().toString(36).slice(2)}`;
