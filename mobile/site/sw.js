@@ -1,5 +1,5 @@
 const CACHE_NAME = 'somio-site-__SITE_VERSION__';
-const APP_SHELL = ['/', '/index.html', '/manifest.webmanifest'];
+const APP_SHELL = ['/', '/index.html', '/browser-runtime.js', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(

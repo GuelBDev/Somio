@@ -15,7 +15,6 @@ type NativeModule = {
   engineStop(): Promise<void>;
   accountCookies(provider: string): Promise<string>;
   clearAccountCookies(provider: string): Promise<void>;
-  addListener(name: string, callback: (event: { state: string }) => void): { remove(): void };
 };
 const native = requireOptionalNativeModule<NativeModule>('SonoraSession');
 let initialized: Promise<void> | undefined;
@@ -48,9 +47,26 @@ export async function stopEngine() {
   await native?.engineStop();
 }
 export function listenToEngine(listener: (state: NativeSnapshot) => void) {
-  return native?.addListener('onEngineState', event => {
-    try { listener(JSON.parse(event.state) as NativeSnapshot); } catch { /* Ignore a destroyed bridge's final event. */ }
-  });
+  if (Platform.OS !== 'android' || !native) return undefined;
+  let stopped = false;
+  let inFlight = false;
+  let lastState = '';
+  const poll = async () => {
+    if (stopped || inFlight) return;
+    inFlight = true;
+    try {
+      const state = await engineCommand('snapshot');
+      const serialized = JSON.stringify(state);
+      if (!stopped && serialized !== lastState) {
+        lastState = serialized;
+        listener(state);
+      }
+    } catch { /* A stopped native core will be observed again on the next poll. */ }
+    finally { inFlight = false; }
+  };
+  void poll();
+  const timer = setInterval(() => { void poll(); }, 900);
+  return { remove() { stopped = true; clearInterval(timer); } };
 }
 export type NativeAccount = { id: NativeProviderId; stored: boolean; connected: boolean; name?: string };
 export async function nativeAccounts() {

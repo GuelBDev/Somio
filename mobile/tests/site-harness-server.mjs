@@ -22,6 +22,7 @@ const fixture = `
     accounts: [], liked: [favorite.id], favorites: [favorite], recent: [favorite], popular: [favorite],
     library: { tracks: [favorite, second], collections: [] }, playlists: [favoritesPlaylist, seededPlaylist],
     home: feed, hasYouTube: false, hasSubsonic: false,
+    tasteProfile: { completed: true, genres: ['Pop'], artists: [], songs: [], updatedAt: Date.now() },
     player: { current: null, playing: false, buffering: false, position: 0, duration: 0, queue: [] },
   };
   let playlistNumber = 0;
@@ -61,10 +62,10 @@ createServer((request, response) => {
   const url = new URL(request.url || '/', 'http://127.0.0.1:4173');
   if (url.pathname === '/' || url.pathname === '/index.html') {
     response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    response.end(harness);
+    response.end(url.searchParams.get('mode') === 'browser' ? html : harness);
     return;
   }
-  if (url.pathname === '/sw.js' || url.pathname === '/manifest.webmanifest') {
+  if (url.pathname === '/sw.js' || url.pathname === '/browser-runtime.js' || url.pathname === '/manifest.webmanifest') {
     const file = path.join(root, 'site-dist', url.pathname.slice(1));
     readFile(file).then(buffer => {
       response.writeHead(200, { 'content-type': url.pathname.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'application/manifest+json' });

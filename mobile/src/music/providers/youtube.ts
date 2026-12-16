@@ -1,7 +1,9 @@
 import { t } from '../../i18n';
 import { array, nodes, object, string, ensureRequestActive, type Json } from '../http';
 import { coreRequest, resolveYouTube } from '../core';
+import { youtubeAccessToken } from '../../auth/supabase';
 import { youtubeCookies } from '../session';
+import { youtubeDataCollection, youtubeDataHome, youtubeDataLibrary, youtubeDataSearch } from './youtube-data';
 import type { ArtistDetail, Collection, Feed, MusicProvider, Track } from '../types';
 import { uniqueTracks } from '../types';
 
@@ -45,9 +47,10 @@ export function parseYouTube(value: unknown): Feed {
     const albumRun = runs.find(run => string(object(object(run.navigationEndpoint).browseEndpoint).browseId).startsWith('MPRE'));
     if (remoteId) {
       const durationText = [...runs, ...array(row.fixedColumns).flatMap(column => array(object(object(object(column).musicResponsiveListItemFixedColumnRenderer).text).runs).map(object))].map(run => string(run.text)).find(part => duration(part) > 0);
+      const coverUrl = image(row.thumbnailRenderer || row.thumbnail) || (/^[A-Za-z0-9_-]{6,20}$/.test(remoteId) ? `https://i.ytimg.com/vi/${remoteId}/hqdefault.jpg` : undefined);
       tracks.push({ id: `youtube:${remoteId}`, provider: 'youtube', remoteId, title,
         artist: string(artistRun?.text) || text(subtitle).split(' • ')[0] || t('unknown-artist'),
-        album: string(albumRun?.text) || t('unknown-album'), duration: duration(durationText || ''), cover: image(row.thumbnailRenderer || row.thumbnail),
+        album: string(albumRun?.text) || t('unknown-album'), duration: duration(durationText || ''), cover: coverUrl,
         albumId: albumRun ? string(object(object(albumRun.navigationEndpoint).browseEndpoint).browseId) : undefined,
         artistId: artistRun ? string(object(object(artistRun.navigationEndpoint).browseEndpoint).browseId) : undefined });
     } else {
@@ -73,9 +76,11 @@ export class YouTubeProvider implements MusicProvider {
   }
 
   async home(signal?: AbortSignal): Promise<Feed> {
+    if (await youtubeAccessToken()) return youtubeDataHome();
     return parseYouTube(await this.call('browse', { browseId: 'FEmusic_home' }, signal));
   }
   async search(query: string, signal?: AbortSignal) {
+    if (await youtubeAccessToken()) return youtubeDataSearch(query);
     const results = await Promise.allSettled([
       this.call('search', { query, params: 'EgWKAQIIAQ%3D%3D' }, signal),
       this.call('search', { query, params: 'EgWKAQIYAQ%3D%3D' }, signal),
@@ -91,6 +96,7 @@ export class YouTubeProvider implements MusicProvider {
     return { tracks: uniqueTracks(feeds.flatMap(feed => feed?.tracks || [])), collections: Array.from(new Map(feeds.flatMap(feed => feed?.collections || []).map(item => [item.id, item])).values()) };
   }
   async library(signal?: AbortSignal): Promise<Feed> {
+    if (await youtubeAccessToken()) return youtubeDataLibrary();
     if (!(await youtubeCookies())) throw new Error('login-required');
     const [songs, playlists] = await Promise.all([this.call('browse', { browseId: 'VLLM' }, signal), this.call('browse', { browseId: 'FEmusic_liked_playlists' }, signal)]);
     const liked = parseYouTube(songs);
@@ -102,6 +108,7 @@ export class YouTubeProvider implements MusicProvider {
     return { name: item.title, cover: item.cover, tracks: page.tracks, albums: page.collections.filter(collection => collection.kind === 'album') };
   }
   async collection(item: Collection, signal?: AbortSignal): Promise<Track[]> {
+    if (await youtubeAccessToken() && (item.kind === 'playlist' || item.kind === 'artist')) return youtubeDataCollection(item);
     let page = parseYouTube(await this.call('browse', { browseId: item.remoteId! }, signal));
     const tracks = [...page.tracks];
     const seen = new Set<string>();

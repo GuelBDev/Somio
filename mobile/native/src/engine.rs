@@ -1,8 +1,7 @@
 //! Mobile queue over Sonora's own engines. Android owns the foreground/media session.
 use crate::hub::Hub;
 use anyhow::{Context as _, Result, bail};
-use base64::Engine as _;
-use music::{PlaybackConfig, PlaybackEvent, Player, Quality};
+use music::{Ask, PlaybackConfig, PlaybackEvent, Player, Quality, Tuning};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -69,7 +68,6 @@ pub struct Engine {
     state: Mutex<State>,
     player: Mutex<Option<(String, Arc<dyn Player>)>>,
     events: Mutex<Option<tokio::task::JoinHandle<()>>>,
-    source: Mutex<Option<music::drm::NativeSource>>,
     nonce: AtomicU64,
     vault: Arc<music::vault::Vault>,
 }
@@ -106,7 +104,6 @@ impl Engine {
             }),
             player: Mutex::new(None),
             events: Mutex::new(None),
-            source: Mutex::new(None),
             nonce: AtomicU64::new(0),
             vault,
         })
@@ -114,8 +111,14 @@ impl Engine {
 
     fn config(&self, gain: f32) -> PlaybackConfig {
         PlaybackConfig {
-            normalisation: true,
-            gapless: true,
+            tuning: Tuning {
+                normalisation: true,
+                gapless: true,
+                ask: Ask {
+                    quality: Quality::HiRes,
+                    transcode: Default::default(),
+                },
+            },
             position_interval: Duration::from_millis(500),
             gain,
             equalizer: music::equalizer::EqualizerWriter::new(
@@ -123,8 +126,6 @@ impl Engine {
                 music::equalizer::Curve::bands(&[]),
             )
             .reader(),
-            transcode: Default::default(),
-            quality: Quality::HiRes,
             meter: Default::default(),
             analyzer: Default::default(),
             vault: Some(self.vault.clone()),
@@ -158,7 +159,6 @@ impl Engine {
         Box::pin(async move {
             let track = queue.get(index).context("queue index is invalid")?.clone();
             let generation = self.nonce.fetch_add(1, Ordering::SeqCst) + 1;
-            *self.source.lock().await = None;
             let gain;
             {
                 let mut state = self.state.lock().await;
@@ -176,7 +176,7 @@ impl Engine {
                 state.generation = generation;
                 state.intent = true;
                 state.handoff = None;
-                state.external = track.provider == "apple";
+                state.external = false;
                 state.visited.insert(index);
             }
             if !native_provider(&track.provider) {
@@ -189,27 +189,6 @@ impl Engine {
                 s.intent = false;
                 return Ok(());
             }
-            if track.provider == "apple" {
-                if let Some((_, p)) = self.player.lock().await.take() {
-                    p.pause();
-                }
-                if let Some(task) = self.events.lock().await.take() {
-                    task.abort();
-                }
-                let session = self.hub.session("apple").await?;
-                let source = music::drm::native_source(
-                    session.api.as_ref(),
-                    &track.remote_id,
-                    Quality::High,
-                )
-                .await?;
-                if generation != self.nonce.load(Ordering::SeqCst) {
-                    return Ok(());
-                }
-                *self.source.lock().await = Some(source);
-                return Ok(());
-            }
-            *self.source.lock().await = None;
             let mode = format!("{}:{}", track.provider, track.native_downloaded);
             let same = self
                 .player
@@ -248,9 +227,9 @@ impl Engine {
             let intent = self.state.lock().await.intent;
             if let Some((_, player)) = self.player.lock().await.as_ref() {
                 if intent {
-                    player.load(&track.remote_id, Duration::ZERO, seamless)?;
+                    player.load(&track.remote_id.clone().into(), Duration::ZERO, seamless)?;
                 } else {
-                    player.load_paused_at(&track.remote_id, Duration::ZERO)?;
+                    player.load_paused_at(&track.remote_id.clone().into(), Duration::ZERO)?;
                 }
                 let s = self.state.lock().await;
                 if !s.shuffle && s.repeat != "one" {
@@ -259,7 +238,7 @@ impl Engine {
                         .get(index + 1)
                         .filter(|t| t.provider == track.provider)
                     {
-                        let _ = player.preload(&next.remote_id, true);
+                        let _ = player.preload(&next.remote_id.clone().into(), true);
                     }
                 }
             }
@@ -272,7 +251,8 @@ impl Engine {
         let Some(track) = s.current.as_ref() else {
             return;
         };
-        if track.provider != provider || event.id().is_some_and(|id| id != track.remote_id) {
+        if track.provider != provider || event.id().is_some_and(|id| id != track.remote_id.as_str())
+        {
             return;
         }
         match event {
@@ -306,7 +286,7 @@ impl Engine {
                 });
                 return;
             }
-            PlaybackEvent::OutputChanged => {
+            PlaybackEvent::OutputChanged { .. } => {
                 let saved = s.clone();
                 drop(s);
                 let engine = self.clone();
@@ -478,7 +458,6 @@ impl Engine {
                 if let Some(task) = self.events.lock().await.take() {
                     task.abort();
                 }
-                *self.source.lock().await = None;
                 let mut s = self.state.lock().await;
                 s.current = None;
                 s.external = false;
@@ -530,39 +509,6 @@ impl Engine {
                     }
                 }
             }
-            "protected-source" => {
-                let source = self.source.lock().await;
-                if let Some(source) = source.as_ref() {
-                    return Ok(
-                        json!({"uri":source.uri,"headers":source.headers,"pssh":base64::engine::general_purpose::STANDARD.encode(&source.pssh)}),
-                    );
-                }
-                return Ok(Value::Null);
-            }
-            "license" => {
-                let s = self.state.lock().await.clone();
-                let track = s.current.context("no protected track")?;
-                anyhow::ensure!(
-                    request["generation"].as_u64() == Some(s.generation),
-                    "stale license request"
-                );
-                let source = self.source.lock().await;
-                let source = source.as_ref().context("no protected stream")?;
-                let challenge = base64::engine::general_purpose::STANDARD
-                    .decode(request["challenge"].as_str().context("missing challenge")?)?;
-                anyhow::ensure!(challenge.len() < 1024 * 1024, "oversized license challenge");
-                let session = self.hub.session(&track.provider).await?;
-                let license = music::drm::native_license(
-                    session.api.as_ref(),
-                    &track.remote_id,
-                    &source.license_context,
-                    &challenge,
-                )
-                .await?;
-                return Ok(json!(
-                    base64::engine::general_purpose::STANDARD.encode(license)
-                ));
-            }
             _ => bail!("unsupported engine command"),
         }
         Ok(self.snapshot().await)
@@ -609,12 +555,13 @@ impl Engine {
             .await?;
         let (player, _events) = factory.start(self.config(1.0));
         let remote = request["id"].as_str().context("missing track")?;
+        let remote: music::TrackId = remote.to_owned().into();
         if request["discard"].as_bool() == Some(true) {
-            player.discard(remote);
+            player.discard(&remote);
             return Ok(Value::Null);
         }
-        player.download(remote, music::Fraction::default()).await?;
-        Ok(json!({"downloaded":player.downloaded(remote)}))
+        player.download(&remote, music::Fraction::default()).await?;
+        Ok(json!({"downloaded":player.downloaded(&remote)}))
     }
 }
 

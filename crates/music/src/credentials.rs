@@ -1,6 +1,6 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, Once, PoisonError};
+use std::sync::{Mutex, Once, OnceLock, PoisonError};
 
 use anyhow::{Context as _, Result};
 
@@ -28,6 +28,19 @@ static MIGRATION: Once = Once::new();
 /// The slugs [`fresh`] handed out in this process. A slot has no folder until it signs in, so
 /// this is what keeps two empty slots from sharing a slug.
 static TAKEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The private credential root supplied by a host such as Android's no-backup directory.
+static PRIVATE_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keeps provider credentials under the host application's private, backup-excluded directory.
+pub fn configure_private_root(path: &Path) -> Result<()> {
+    create_private(path)?;
+    match PRIVATE_ROOT.set(path.to_path_buf()) {
+        Ok(()) => Ok(()),
+        Err(existing) if existing == path => Ok(()),
+        Err(_) => anyhow::bail!("credential root was already configured"),
+    }
+}
 
 /// Sonora's cache root, `$XDG_CACHE_HOME/sonora`, falling back to the temp dir. It holds only
 /// what Sonora can fetch again, since cleaners and the system are free to empty it.
@@ -91,7 +104,11 @@ pub fn fresh(kind: &str) -> &'static str {
 /// crash leaves either the old sign-in or the new one and never half of either. It fails when
 /// the system names no data folder, rather than leaving credentials in the shared temp dir.
 pub fn write(path: &Path, contents: &[u8]) -> Result<()> {
-    let private = dirs::data_local_dir().context("cannot find a private folder for credentials")?;
+    let private = PRIVATE_ROOT
+        .get()
+        .cloned()
+        .or_else(dirs::data_local_dir)
+        .context("cannot find a private folder for credentials")?;
     if !path.starts_with(&private) {
         anyhow::bail!(
             "cannot store credentials outside {}: {}",
@@ -144,7 +161,10 @@ pub fn remove(path: &Path) {
 /// The folder that holds every provider's accounts folder. It falls back to the temp dir like
 /// the cache root, and [`write`] refuses to store anything under that fallback.
 fn accounts() -> PathBuf {
-    dirs::data_local_dir()
+    PRIVATE_ROOT
+        .get()
+        .cloned()
+        .or_else(dirs::data_local_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join("sonora")
         .join("accounts")

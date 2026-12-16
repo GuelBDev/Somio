@@ -22,7 +22,7 @@ foreach ($spec in $targets) {
   [Environment]::SetEnvironmentVariable('AR_' + $key, (Join-Path $ndkDirectory 'bin\llvm-ar.exe'), 'Process')
   [Environment]::SetEnvironmentVariable('CARGO_TARGET_' + $key.ToUpperInvariant() + '_LINKER', (Join-Path $ndkDirectory "bin\$($spec[2])26-clang.cmd"), 'Process')
   [Environment]::SetEnvironmentVariable('CARGO_TARGET_' + $key.ToUpperInvariant() + '_RUSTFLAGS', '-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384', 'Process')
-  & cargo +1.98.1 build --locked --manifest-path (Join-Path $mobileDirectory 'native\Cargo.toml') --features engine --release --lib --target $target -j 4
+  & cargo +1.100.0 build --locked --manifest-path (Join-Path $mobileDirectory 'native\Cargo.toml') --features engine --release --lib --target $target -j 4
   if ($LASTEXITCODE) { throw "Rust build failed: $target" }
   $destination = Join-Path $mobileDirectory "modules\sonora-session\android\src\main\jniLibs\$($spec[1])"
   New-Item -ItemType Directory -Force $destination | Out-Null

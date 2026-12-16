@@ -28,12 +28,12 @@ impl Hub {
     pub fn new(private: &Path) -> Result<Arc<Self>> {
         music::credentials::configure_private_root(private)?;
         let providers: Vec<Arc<dyn MusicProvider>> = vec![
-            Arc::new(music::spotify::SpotifyProvider::new(
-                music::spotify::AuthConfig::default(),
+            Arc::new(sonora_spotify::SpotifyProvider::new(
+                sonora_spotify::AuthConfig::from_env(),
             )),
-            Arc::new(music::deezer::DeezerProvider::new()),
-            Arc::new(music::tidal::TidalProvider::new()),
-            Arc::new(music::apple::AppleProvider::new()),
+            Arc::new(sonora_deezer::DeezerProvider::new()),
+            Arc::new(sonora_tidal::TidalProvider::new()),
+            Arc::new(sonora_apple::AppleProvider::new()),
         ];
         Ok(Arc::new(Self {
             providers: providers
@@ -107,10 +107,11 @@ impl Hub {
         let prompt = Arc::new(move |message: SignInPrompt| {
             let value = match message {
                 SignInPrompt::Url(url) => json!({"type":"url", "url":url}),
+                SignInPrompt::Window(url) => json!({"type":"url", "url":url}),
                 SignInPrompt::Code { code, url } => json!({"type":"code", "code":code,"url":url}),
                 SignInPrompt::Secret => json!({"type":"secret"}),
                 SignInPrompt::Accounts(accounts) => {
-                    json!({"type":"accounts", "accounts": accounts.into_iter().map(|a| json!({"id":a.id,"name":a.name,"detail":a.detail})).collect::<Vec<_>>()})
+                    json!({"type":"accounts", "accounts": accounts.accounts.into_iter().map(|a| json!({"id":a.id,"name":a.name,"detail":a.detail})).collect::<Vec<_>>()})
                 }
             };
             *prompts.lock().unwrap() = json!({ "status": "pending", "prompt": value });
@@ -310,6 +311,7 @@ impl Hub {
                     monthly_listeners,
                     top_tracks,
                     albums,
+                    ..
                 } = api.artist(remote).await?;
                 let tracks: Vec<_> = top_tracks
                     .iter()
@@ -355,7 +357,11 @@ impl Hub {
                 Ok(Value::Null)
             }
             "radio" => {
-                let (tracks, _) = api.track_radio(remote, None).await?;
+                let radio = session
+                    .features
+                    .get::<dyn music::features::Radio>()
+                    .context("radio is unavailable for this provider")?;
+                let (tracks, _) = radio.track_radio(remote, None).await?;
                 Ok(json!(
                     tracks
                         .iter()

@@ -17,6 +17,8 @@ import { nativeProviders, uniqueCollections, uniqueTracks, type Collection, type
 import { useAppStore } from '../store';
 import { FAVORITES_PLAYLIST_ID, favoritesPlaylist, normalizePlaylistName, parsePlaylistLink } from './collection-model';
 import { siteHtml } from './site';
+import { connectYouTubeWithGoogle, remoteTasteProfile, saveTasteProfile, signInWithEmail, signInWithGoogle, signOutOfSomio, signUpWithEmail, somioAccountSnapshot } from '../auth/supabase';
+import { makeTasteProfile, radioQueue, rankForTaste, tasteSearchTerms, type TasteProfile } from '../music/recommendations';
 
 const bundledBaseUrl = 'https://somio.local/';
 const hostedSiteUrl = process.env.EXPO_PUBLIC_SOMIO_SITE_URL?.trim().replace(/\/+$/, '') ?? '';
@@ -34,6 +36,9 @@ const validErrors = new Set([
   'login-required', 'premium-required', 'session-expired', 'provider-unavailable', 'unsupported-download',
   'download-failed', 'cookie-invalid', 'insecure-server', 'url-invalid', 'native-core-required',
   'service-timeout', 'service-access-denied', 'rate-limited', 'region-unavailable', 'sign-in-timeout',
+  'auth-not-configured', 'google-auth-failed', 'email-login-failed', 'email-signup-failed', 'sign-out-failed',
+  'oauth-callback-invalid', 'youtube-scope-missing', 'youtube-auth-required', 'youtube-auth-expired',
+  'youtube-api-error', 'native-provider-required', 'taste-sync-failed', 'taste-required',
 ]);
 
 type RequestMessage = { id: string; action: string; data?: Record<string, unknown> };
@@ -100,14 +105,25 @@ export function SomioWebView() {
   }, [store.accounts, store.hasSubsonic]);
 
   const snapshot = useCallback(async () => {
-    const [ids, favorites, recent, popular, library, playlists] = await Promise.all([
+    const [ids, favorites, recent, popular, library, playlists, account] = await Promise.all([
       db.favoriteIds(), db.savedTracks('favorites'), db.savedTracks('history'), db.savedTracks('popular'),
-      db.savedTracks(), db.localPlaylists(),
+      db.savedTracks(), db.localPlaylists(), somioAccountSnapshot(),
     ]);
+    const key = `taste:${account.id || 'guest'}`;
+    const [localTaste, remoteTaste] = await Promise.all([
+      db.preference<TasteProfile | null>(key, null), remoteTasteProfile(),
+    ]);
+    const normalizedRemote = remoteTaste ? makeTasteProfile({
+      genres: Array.isArray(remoteTaste.genres) ? remoteTaste.genres.filter((item): item is string => typeof item === 'string') : [],
+      artists: Array.isArray(remoteTaste.artists) ? remoteTaste.artists.filter((item): item is string => typeof item === 'string') : [],
+      songs: Array.isArray(remoteTaste.songs) ? remoteTaste.songs.filter((item): item is string => typeof item === 'string') : [],
+    }, typeof remoteTaste.updatedAt === 'number' ? remoteTaste.updatedAt : 0) : null;
+    const tasteProfile = normalizedRemote && (!localTaste || normalizedRemote.updatedAt > localTaste.updatedAt) ? normalizedRemote : localTaste;
+    if (tasteProfile && tasteProfile !== localTaste) await db.setPreference(key, tasteProfile);
     return {
       accounts: store.accounts, liked: ids, favorites, recent, popular,
       library: { tracks: library, collections: [] }, playlists: [favoritesPlaylist(favorites), ...playlists],
-      hasYouTube: store.hasYouTube, hasSubsonic: store.hasSubsonic, player: playback.snapshot(),
+      hasYouTube: store.hasYouTube, hasSubsonic: store.hasSubsonic, player: playback.snapshot(), account, tasteProfile,
     };
   }, [store.accounts, store.hasYouTube, store.hasSubsonic]);
 
@@ -128,7 +144,21 @@ export function SomioWebView() {
       const failure = responses.find((item): item is PromiseRejectedResult => item.status === 'rejected');
       throw failure?.reason || new Error('network-error');
     }
-    const tracks = uniqueTracks(successful.flatMap(item => item.result.tracks));
+    let tracks = uniqueTracks(successful.flatMap(item => item.result.tracks));
+    if (kind === 'home') {
+      const account = await somioAccountSnapshot();
+      const taste = await db.preference<TasteProfile | null>(`taste:${account.id || 'guest'}`, null);
+      if (taste?.completed) {
+        const source = store.source === 'local' ? 'youtube' : store.source;
+        const service = await provider(source);
+        const terms = tasteSearchTerms(taste).slice(0, source === 'youtube' ? 1 : 4);
+        const suggestions = await Promise.allSettled(terms.map(term => service.search(term.query)));
+        const tailored = suggestions.flatMap((result, index) => result.status === 'fulfilled'
+          ? result.value.tracks.map(track => ({ ...track, tasteTags: terms[index].genre ? [terms[index].genre!] : track.tasteTags }))
+          : []);
+        tracks = rankForTaste(uniqueTracks([...tracks, ...tailored]), taste);
+      }
+    }
     await store.syncTracks(tracks);
     return {
       tracks: await includeDownloads(tracks),
@@ -240,6 +270,61 @@ export function SomioWebView() {
         const track = data.track as Track | undefined;
         if (!track) throw new Error('url-invalid');
         await store.toggleLike(track);
+        return null;
+      }
+      case 'account-snapshot': return somioAccountSnapshot();
+      case 'account-google': {
+        await signInWithGoogle();
+        return somioAccountSnapshot();
+      }
+      case 'account-email-login': {
+        await signInWithEmail(String(data.email || ''), String(data.password || ''));
+        return somioAccountSnapshot();
+      }
+      case 'account-email-signup': {
+        const result = await signUpWithEmail(String(data.email || ''), String(data.password || ''));
+        return { ...result, account: await somioAccountSnapshot() };
+      }
+      case 'account-signout': {
+        await signOutOfSomio();
+        await store.refreshSessions();
+        store.refresh();
+        return somioAccountSnapshot();
+      }
+      case 'connect-youtube': {
+        await connectYouTubeWithGoogle();
+        await store.refreshSessions();
+        store.refresh();
+        return somioAccountSnapshot();
+      }
+      case 'taste-save': {
+        const profile = makeTasteProfile({
+          genres: Array.isArray(data.genres) ? data.genres.filter((item): item is string => typeof item === 'string') : [],
+          artists: String(data.artists || '').split(','),
+          songs: String(data.songs || '').split(','),
+        });
+        if (!profile.completed) throw new Error('taste-required');
+        const account = await somioAccountSnapshot();
+        await db.setPreference(`taste:${account.id || 'guest'}`, profile);
+        try { await saveTasteProfile(profile); } catch { return { profile, synced: false }; }
+        return { profile, synced: !!account.id };
+      }
+      case 'start-radio': {
+        const track = data.track as Track | undefined;
+        if (!track || typeof track.id !== 'string') throw new Error('url-invalid');
+        const account = await somioAccountSnapshot();
+        const taste = await db.preference<TasteProfile | null>(`taste:${account.id || 'guest'}`, null)
+          || makeTasteProfile({ genres: [], artists: [], songs: [] });
+        const source = track.provider === 'local' ? 'youtube' : track.provider;
+        const service = await provider(source);
+        const terms = tasteSearchTerms(taste, track).slice(0, 3);
+        const pages = await Promise.allSettled(terms.slice(0, source === 'youtube' ? 1 : 3).map(term => service.search(term.query)));
+        const candidates = pages.flatMap((page, index) => page.status === 'fulfilled'
+          ? page.value.tracks.map(candidate => ({ ...candidate, tasteTags: terms[index].genre ? [terms[index].genre!] : candidate.tasteTags }))
+          : []);
+        const queue = [track, ...radioQueue(candidates, track, taste)];
+        if (queue.length < 2) throw new Error('provider-unavailable');
+        await playback.play(track, queue, 0);
         return null;
       }
       case 'create-playlist': {

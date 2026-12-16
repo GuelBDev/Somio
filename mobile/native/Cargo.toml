@@ -13,7 +13,7 @@ name = "sonora_mobile"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
-engine = ["dep:music"]
+engine = ["dep:music", "dep:sonora-spotify", "dep:sonora-deezer", "dep:sonora-tidal", "dep:sonora-apple"]
 
 [dependencies]
 anyhow = "1"
@@ -23,9 +23,12 @@ bytes = "1"
 futures-core = "0.3"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
-base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-music = { path = "../../crates/music", features = ["bundled-sqlite"], optional = true }
+music = { path = "../../crates/music", optional = true }
+sonora-spotify = { package = "spotify", path = "../../crates/spotify", optional = true }
+sonora-deezer = { package = "deezer", path = "../../crates/deezer", optional = true }
+sonora-tidal = { package = "tidal", path = "../../crates/tidal", optional = true }
+sonora-apple = { package = "apple", path = "../../crates/apple", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "sync", "time", "fs", "macros"] }
 uuid = { version = "1", features = ["v4"] }
 # The exact Rust library and revision used by the desktop Sonora provider.
@@ -45,7 +48,22 @@ librespot-metadata = { git = "https://github.com/sonorahq/librespot", rev = "84f
 librespot-oauth = { git = "https://github.com/sonorahq/librespot", rev = "84f551d4afc7823ef12b6b02d09e34e2ddaccf99" }
 librespot-playback = { git = "https://github.com/sonorahq/librespot", rev = "84f551d4afc7823ef12b6b02d09e34e2ddaccf99" }
 librespot-protocol = { git = "https://github.com/sonorahq/librespot", rev = "84f551d4afc7823ef12b6b02d09e34e2ddaccf99" }
-rodio = { git = "https://github.com/RustAudio/rodio", rev = "880aaba54b00aead53651ed1ccbdb672d1375a95" }
+rodio = { git = "https://github.com/sonorahq/rodio", rev = "aae5ad20127b258f293c1a073d3692bfa81c52ac" }
+cpal = { git = "https://github.com/sonorahq/cpal", rev = "a37ee787063ba91ba78d3c5edd54b5a1fc44036d" }
+symphonia = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-core = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-common = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-metadata = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-flac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-bundle-mp3 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-aac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-alac = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-pcm = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-codec-vorbis = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-isomp4 = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-mkv = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-ogg = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
+symphonia-format-riff = { git = "https://github.com/sonorahq/Symphonia", rev = "b8600e881fdecd27a77925b7f74119efa8630c3a" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 rquickjs = { version = "0.12", features = ["bindgen"] }

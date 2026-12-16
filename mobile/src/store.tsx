@@ -7,6 +7,7 @@ import type { Collection, ProviderId, Track } from './music/types';
 import { isNativeProvider, uniqueTracks } from './music/types';
 import { nativeAccounts, signOutNative, type NativeAccount } from './music/native-engine';
 import { reconcileAutomaticOffline } from './music/offline';
+import { disconnectYouTubeAccount, youtubeAccessToken } from './auth/supabase';
 
 type Store = {
   source: ProviderId; selectSource(id: ProviderId): void;
@@ -44,10 +45,10 @@ export function AppStoreProvider({ children }: PropsWithChildren) {
     setLiked(ids); setFavorites(uniqueTracks(hydratedFavorites)); setPopular(uniqueTracks(hydratedPopular)); setLibrary(uniqueTracks(hydratedLibrary));
   }, []);
   const refreshSessions = useCallback(async () => {
-    const [server, cookies, accounts] = await Promise.all([getSubsonic(), youtubeCookies(), nativeAccounts().catch(() => [])]);
+    const [server, cookies, youtubeToken, accounts] = await Promise.all([getSubsonic(), youtubeCookies(), youtubeAccessToken(), nativeAccounts().catch(() => [])]);
     setAccounts(accounts);
     setHasSubsonic(!!server);
-    setHasYouTube(/(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/.test(cookies));
+    setHasYouTube(!!youtubeToken || /(?:^|;\s*)(?:SAPISID|__Secure-3PAPISID)=/.test(cookies));
   }, []);
   useEffect(() => {
     let active = true;
@@ -95,7 +96,7 @@ export function AppStoreProvider({ children }: PropsWithChildren) {
     connectYouTube: async cookies => { await setYouTubeCookies(cookies); await refreshSessions(); refresh(); },
     disconnect: async id => {
       if (playback.snapshot().queue.some(track => track.provider === id)) playback.stop();
-      if (id === 'youtube') await clearYouTube(); else if (isNativeProvider(id)) await signOutNative(id); else await saveSubsonic(null);
+      if (id === 'youtube') { await Promise.all([clearYouTube(), disconnectYouTubeAccount()]); } else if (isNativeProvider(id)) await signOutNative(id); else await saveSubsonic(null);
       await (await db.database()).runAsync('DELETE FROM tracks WHERE provider=?', id);
       await refreshSessions(); refresh();
       if (source === id) { setSource('local'); await db.setPreference('source', 'local'); }

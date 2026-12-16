@@ -19,6 +19,7 @@ export type Track = {
   saved?: boolean;
   nativeDownloaded?: boolean;
   playable?: boolean;
+  tasteTags?: string[];
 };
 
 export type Collection = {
