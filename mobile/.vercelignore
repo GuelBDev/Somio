@@ -1,0 +1,11 @@
+node_modules/
+.expo/
+.vercel/
+android/
+ios/
+dist/
+site-dist/
+test-results/
+playwright-report/
+.env
+.env.*
