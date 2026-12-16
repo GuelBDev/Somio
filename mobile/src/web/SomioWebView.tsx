@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, BackHandler, Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import * as db from '../music/database';
@@ -43,6 +44,9 @@ export function SomioWebView() {
   const view = useRef<WebView>(null);
   const [epoch, setEpoch] = useState(0);
   const [useHostedSite, setUseHostedSite] = useState(Boolean(hostedOrigin));
+  const pageCanGoBack = useRef(false);
+  const lastRootBackAt = useRef(0);
+  const exitHintAfterReload = useRef(false);
   const openedAuth = useRef(new Map<string, string>());
   const authProviders = useRef(new Map<string, NativeProviderId>());
 
@@ -50,6 +54,31 @@ export function SomioWebView() {
     const encoded = JSON.stringify(message).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
     view.current?.injectJavaScript(`window.SomioBridge&&window.SomioBridge.receive(${encoded});true;`);
   }, []);
+
+  useFocusEffect(useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pageCanGoBack.current) {
+        lastRootBackAt.current = 0;
+        send({ event: 'android-back' });
+        return true;
+      }
+
+      const now = Date.now();
+      if (lastRootBackAt.current && now - lastRootBackAt.current <= 2000) {
+        lastRootBackAt.current = 0;
+        return false;
+      }
+
+      lastRootBackAt.current = now;
+      exitHintAfterReload.current = true;
+      if (!view.current) return false;
+      view.current.reload();
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [send]));
 
   useEffect(() => playback.subscribe(() => send({ event: 'playback', data: playback.snapshot() })), [send]);
   useEffect(() => send({ event: 'library-updated' }), [store.revision, send]);
@@ -335,12 +364,19 @@ export function SomioWebView() {
 
   const onMessage = useCallback((event: WebViewMessageEvent) => {
     if (event.nativeEvent.data.length > 1024 * 1024) return;
-    let message: RequestMessage;
-    try { message = JSON.parse(event.nativeEvent.data) as RequestMessage; } catch { return; }
-    if (!message || typeof message.id !== 'string' || !/^[0-9]{1,12}$/.test(message.id) || typeof message.action !== 'string') return;
-    void dispatch(message).then(data => send({ id: message.id, ok: true, data })).catch(error => {
+    let message: unknown;
+    try { message = JSON.parse(event.nativeEvent.data) as unknown; } catch { return; }
+    if (!message || typeof message !== 'object') return;
+    if ('type' in message && message.type === 'somio-navigation') {
+      pageCanGoBack.current = 'canGoBack' in message && message.canGoBack === true;
+      if (pageCanGoBack.current) lastRootBackAt.current = 0;
+      return;
+    }
+    const request = message as RequestMessage;
+    if (typeof request.id !== 'string' || !/^[0-9]{1,12}$/.test(request.id) || typeof request.action !== 'string') return;
+    void dispatch(request).then(data => send({ id: request.id, ok: true, data })).catch(error => {
       const value = error instanceof Error ? error.message : '';
-      send({ id: message.id, ok: false, error: validErrors.has(value) ? value : 'network-error' });
+      send({ id: request.id, ok: false, error: validErrors.has(value) ? value : 'network-error' });
     });
   }, [dispatch, send]);
 
@@ -367,7 +403,13 @@ export function SomioWebView() {
       onShouldStartLoadWithRequest={shouldStart}
       onError={fallbackToBundledSite}
       onMessage={onMessage}
-      onLoadEnd={() => send({ event: 'playback', data: playback.snapshot() })}
+      onLoadEnd={() => {
+        send({ event: 'playback', data: playback.snapshot() });
+        if (exitHintAfterReload.current) {
+          exitHintAfterReload.current = false;
+          send({ event: 'exit-hint' });
+        }
+      }}
       onRenderProcessGone={Platform.OS === 'android' ? recoverWebView : undefined}
       onContentProcessDidTerminate={Platform.OS === 'ios' ? recoverWebView : undefined}
       javaScriptEnabled

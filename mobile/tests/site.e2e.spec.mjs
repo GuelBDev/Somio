@@ -43,4 +43,8 @@ test('biblioteca, favoritas, capas e criação de playlist funcionam no site', a
   await page.getByRole('button', { name: 'Criar', exact: true }).click();
   await expect(page.locator('.collection-hero h1')).toHaveText('Playlist de teste');
   await capture(page, 'somio-playlist-criada.png');
+  await page.evaluate(() => window.SomioBridge.receive({ event: 'android-back' }));
+  await expect(page.getByRole('heading', { name: 'Sua biblioteca' })).toBeVisible();
+  await page.evaluate(() => window.SomioBridge.receive({ event: 'exit-hint' }));
+  await expect(page.locator('.toast')).toHaveText('Para sair do aplicativo, clique para voltar duas vezes.');
 });
